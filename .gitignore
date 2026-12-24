@@ -4,3 +4,4 @@ nodes/*/
 smoke/out/
 smoke/work/
 smoke/seedcracker/*.jar
+/native/target/
