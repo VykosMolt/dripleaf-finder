@@ -1,6 +1,8 @@
 # Dripleaf Finder
 
-An AUTISM Client addon for Minecraft 26.2 that finds spliced small dripleaf, which is an upper half without its lower half. It looks in two ways:
+This branch is for Minecraft 26.3 and is still being ported: the addon in here runs on 26.2 so far. For 26.2 use the [`26.2`](../../tree/26.2) branch.
+
+An AUTISM Client addon that finds spliced small dripleaf, which is an upper half without its lower half. It looks in two ways:
 
 - **In the world**: it boxes the ones in loaded chunks.
 - **From the seed**: it generates the lush caves around a point with the real server code and lists where spliced ones will be, before you go there.
