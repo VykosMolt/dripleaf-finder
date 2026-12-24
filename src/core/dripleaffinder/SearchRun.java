@@ -18,11 +18,12 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
-import net.minecraft.core.BlockPos;
 
 final class SearchRun {
     static final int EXIT_WAIT_SECONDS = 30, DELETE_ATTEMPTS = 8, OUT_OF_MEMORY_EXIT = 3;
-    static final List<String> ORDERS = List.of("asc", "desc");
+    static final List<String> ORDERS = List.of("asc", "desc"), FAST = List.of("fast");
+    /** The fast search only holds a few small areas at a time, so the radius does not matter. */
+    static final int FAST_HEAP_MB = 768;
 
     final String order;
     final Path dir;
@@ -37,6 +38,15 @@ final class SearchRun {
         this.process = process;
     }
 
+    /** What the status line of the search server means for a person, or null. */
+    static String phase(String status) {
+        String[] w = status.split(" ");
+        if (status.matches("(finding|scanning|measuring) .*")) return status;
+        if (status.startsWith("decorated ")) return "decorating " + 100 * Long.parseLong(w[1]) / Math.max(1, Long.parseLong(w[3])) + "%";
+        if (status.startsWith("generated ")) return "generating " + 100 * Long.parseLong(w[1]) / Math.max(1, Long.parseLong(w[3])) + "%";
+        return status.contains(" candidates among ") ? "checking " + w[0] + " halves" : null;
+    }
+
     static int heapMb(int radius) {
         return 1024 + radius / 3;
     }
@@ -49,8 +59,8 @@ final class SearchRun {
         return gameDir.resolve("dripleaf-finder").resolve("search");
     }
 
-    static SearchRun start(Path gameDir, String seed, String order, BlockPos center, int radius, boolean floors, Searchers.Launch launch)
-            throws IOException {
+    static SearchRun start(Path gameDir, String seed, String order, int x, int z, int radius, boolean floors, Searchers.Launch launch,
+            Path nativeScan) throws IOException {
         Path searches = searches(gameDir), dir = searches.resolve(order);
         try {
             clear(dir, jars(launch));
@@ -72,17 +82,28 @@ final class SearchRun {
         Files.writeString(dir.resolve("eula.txt"), "eula=true\n");
         Properties spec = new Properties();
         spec.setProperty("out", dir.resolve("results.tsv").toString());
-        spec.setProperty("x", String.valueOf(center.getX()));
-        spec.setProperty("z", String.valueOf(center.getZ()));
+        spec.setProperty("x", String.valueOf(x));
+        spec.setProperty("z", String.valueOf(z));
         spec.setProperty("radius", String.valueOf(radius));
         spec.setProperty("order", order);
         spec.setProperty("floors", String.valueOf(floors));
         spec.setProperty("splices", "true");
+        List<String> command = command(dir, radius, launch);
+        if (nativeScan != null) {
+            // The game goes on while this runs.
+            int threads = Math.max(1, Runtime.getRuntime().availableProcessors() / 4);
+            spec.setProperty("native", nativeScan.toString());
+            spec.setProperty("threads", String.valueOf(threads));
+            command = new ArrayList<>(command);
+            command.set(1, "-Xmx" + FAST_HEAP_MB + "M");
+            command.addAll(2, List.of("-XX:+UseSerialGC", "-XX:CICompilerCount=3", "-Dmax.bg.threads=" + threads));
+            if (Files.isExecutable(Path.of("/usr/bin/nice"))) command.addAll(0, List.of("/usr/bin/nice", "-n", "10"));
+        }
         try (Writer out = Files.newBufferedWriter(dir.resolve("search.properties"), StandardCharsets.UTF_8)) {
             spec.store(out, null);
         }
         Files.writeString(dir.resolve("results.tsv"), "");
-        Process process = new ProcessBuilder(command(dir, radius, launch)).directory(dir.toRealPath().toFile()).redirectErrorStream(true)
+        Process process = new ProcessBuilder(command).directory(dir.toRealPath().toFile()).redirectErrorStream(true)
             .redirectOutput(dir.resolve("server.log").toFile()).start();
         return new SearchRun(order, dir, process);
     }

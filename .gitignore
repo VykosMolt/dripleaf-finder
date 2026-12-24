@@ -5,3 +5,4 @@ smoke/out/
 smoke/work/
 smoke/seedcracker/*.jar
 /native/target/
+/dist/web/

@@ -14,6 +14,11 @@ record Prediction(BlockPos pos, String half, String below, String note, boolean 
     }
 
     String text() {
-        return half + " half, " + (first == null ? note : Guidance.text(pos.getX(), pos.getZ(), below, first, then));
+        return half + " half, " + guidance();
+    }
+
+    String guidance() {
+        if (Guidance.areWays(note)) return Guidance.ways(below, note);
+        return first == null ? note : Guidance.text(pos.getX(), pos.getZ(), below, first, then);
     }
 }

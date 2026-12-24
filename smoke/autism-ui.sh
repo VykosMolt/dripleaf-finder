@@ -3,21 +3,22 @@ set -uo pipefail
 [ $# -eq 1 ] && [ -f "$1" ] || { echo "usage: $0 <addon jar>"; exit 2; }
 ADDON="$(realpath "$1")"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-NODE="$HERE/../nodes/26.2"
+MC=$(grep autism=true "$HERE/../nodes/nodes.tsv" | cut -f1)
+NODE="$HERE/../nodes/$MC"
 RUN="$NODE/smoke-run"
 WORK="$HERE/work/autism-ui"
 OUT="$HERE/out/autism-ui"
 prop() { sed -n "s/^$1=//p" "$NODE/gradle.properties"; }
-AUTISM="${AUTISM_JAR:-$(prop autism_jar | sed "s|^~|$HOME|")}"
+AUTISM="${AUTISM_JAR:-}"
 JDK="${JAVA_HOME:-$HOME/.local/share/gradle/jdks/eclipse_adoptium-25-amd64-linux.2}"
 JAVA=~/.local/share/PrismLauncher/java/java-runtime-epsilon/bin/java
-SERVER_JAR=~/.local/share/gradle/caches/fabric-loom/26.2/minecraft-server.jar
+SERVER_JAR=~/.local/share/gradle/caches/fabric-loom/$MC/minecraft-server.jar
 CACHE=~/.local/share/gradle/caches/modules-2/files-2.1
 MCJAR="$(find "$NODE/.gradle/loom-cache/minecraftMaven" -name 'minecraft-*.jar' ! -name '*sources*' 2>/dev/null | head -1)"
 FAPI="$(find "$CACHE/net.fabricmc.fabric-api/fabric-api" -name "fabric-api-$(prop fabric_api).jar" | head -1)"
 LOADER="$(find "$CACHE/net.fabricmc/fabric-loader/$(prop loader)" -name "fabric-loader-$(prop loader).jar" | head -1)"
 for f in "$AUTISM" "$SERVER_JAR" "$MCJAR" "$FAPI" "$LOADER"; do
-  [ -f "$f" ] || { echo "AUTISM-UI FAIL: missing ${f:-a jar}; run ./build.sh 26.2 first"; exit 2; }
+  [ -f "$f" ] || { echo "AUTISM-UI FAIL: missing ${f:-a jar}; run ./build.sh $MC first"; exit 2; }
 done
 
 rm -rf "$WORK" "$OUT" && mkdir -p "$WORK/probe/classes" "$WORK/fapi" "$OUT"

@@ -74,6 +74,12 @@ public final class Searcher implements ModInitializer {
             int radius = Integer.parseInt(spec.getProperty("radius"));
             ServerLevel level = server.overworld();
             long started = System.currentTimeMillis();
+            String nativeScan = spec.getProperty("native");
+            if (nativeScan != null && FastSearch.AVAILABLE) {
+                int found = FastSearch.run(level, Path.of(nativeScan), x, z, radius, Integer.parseInt(spec.getProperty("threads")), out);
+                out.line("done", found + "\t" + (System.currentTimeMillis() - started) / 1000);
+                return;
+            }
             out.line("status", "finding lush caves");
             Set<Long> lush = lushChunks(level, x, z, radius);
             out.line("status", lush.size() + " lush cave chunks within " + radius + " blocks");

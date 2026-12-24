@@ -45,6 +45,7 @@ public final class SeedSearch {
     private BlockPos center;
     private int radius, ticks, unchecked;
     private boolean together;
+    private List<String> orders = SearchRun.ORDERS;
     private long startedAt;
 
     private static final class Setup {
@@ -136,7 +137,20 @@ public final class SeedSearch {
         }
         radius = Math.max(MenuModel.MIN_RADIUS, Math.min(MAX_RADIUS, radius));
         long budget = budgetMb(), free = freeMb();
-        int servers = serversThatFit(budget, free, radius);
+        Path cache = FabricLoader.getInstance().getGameDir().resolve("dripleaf-finder").resolve("cache"), scan = null;
+        try {
+            if (Searchers.fast(target)) scan = Searchers.nativeScan(cache);
+        } catch (IOException e) {
+            System.err.println("Dripleaf Finder: no fast search: " + e);
+        }
+        Path nativeScan = scan;
+        boolean fast = nativeScan != null;
+        if (fast && free < SearchRun.FAST_HEAP_MB + 512) {
+            refuse(key, "Not enough memory: close other programs", "Only " + free + " MB of system memory is free, a search needs about "
+                + (SearchRun.FAST_HEAP_MB + 512) + " MB. Close other programs.", chat);
+            return;
+        }
+        int servers = fast ? 1 : serversThatFit(budget, free, radius);
         if (servers == 0) {
             int byBudget = 0, byFree = 0;
             for (int r = MenuModel.MIN_RADIUS; r <= MAX_RADIUS; r += MenuModel.RADIUS_STEP) {
@@ -158,7 +172,9 @@ public final class SeedSearch {
                     + (fits > 0 ? "A Search Radius of " + fits + " fits." : "Close other programs or raise Search Memory."), chat);
             return;
         }
-        boolean both = servers == 2;
+        boolean both = fast || servers == 2;
+        List<String> orders = fast ? SearchRun.FAST : SearchRun.ORDERS;
+        this.orders = orders;
         this.key = key;
         this.targetVersion = target;
         this.folder = Seeds.resultsFolder(Finder.DATA.resolve(key), seed, target);
@@ -191,16 +207,16 @@ public final class SeedSearch {
                     SearchRun.deleteFallbacks(gameDir);
                     if (mine.generation != generation) return;
                     if (!target.equals(Versions.client())) mine.phase = "downloading " + target;
-                    Searchers.Launch launch = Searchers.prepare(gameDir.resolve("dripleaf-finder").resolve("cache"), target);
+                    Searchers.Launch launch = Searchers.prepare(cache, target);
                     mine.phase = "starting";
                     SearchRun previous = null;
-                    for (String order : SearchRun.ORDERS) {
+                    for (String order : orders) {
                         SearchRun run;
                         synchronized (launchLock) {
                             if (mine.generation != generation) return;
                             if (previous != null && previous.process.exitValue() == SearchRun.OUT_OF_MEMORY_EXIT) return;
                             mine.unstarted = order;
-                            run = SearchRun.start(gameDir, seed, order, at, r, order.equals("asc"), launch);
+                            run = SearchRun.start(gameDir, seed, order, at.getX(), at.getZ(), r, order.equals("asc"), launch, nativeScan);
                             mine.launched.add(run);
                             mine.unstarted = null;
                             if (mine.generation != generation) kill(List.of(run));
@@ -262,7 +278,7 @@ public final class SeedSearch {
             return last == null ? "No search yet" : last;
         }
         SearchRun current = runs.stream().filter(run -> !run.finished).findFirst().orElse(null);
-        int index = current != null ? runs.indexOf(current) : runs.size(), passes = SearchRun.ORDERS.size();
+        int index = current != null ? runs.indexOf(current) : runs.size(), passes = orders.size();
         String phase = current != null ? current.progress : pending != null && index < passes ? pending.phase : "saving";
         if (!Objects.equals(folder, finder.seeds.resultsFolder())) phase = targetVersion + " " + phase;
         long seconds = (System.currentTimeMillis() - startedAt) / 1000;
@@ -276,10 +292,7 @@ public final class SeedSearch {
     }
 
     static String phase(String status) {
-        String[] w = status.split(" ");
-        if (status.matches("(finding|scanning|measuring) .*")) return status;
-        if (status.startsWith("decorated ")) return "decorating " + 100 * Long.parseLong(w[1]) / Math.max(1, Long.parseLong(w[3])) + "%";
-        return status.contains(" candidates among ") ? "checking " + w[0] + " halves" : null;
+        return SearchRun.phase(status);
     }
 
     static String brief(String text, int max) {
@@ -466,7 +479,7 @@ public final class SeedSearch {
                     return;
                 }
                 String first = f.length > 6 ? f[5] : "-", then = f.length > 6 ? f[6] : "-";
-                hits.put(pos, new String[] {f[4], run.order, first, then});
+                hits.put(pos, new String[] {f[4], f.length > 7 ? f[7] : run.order, first, then});
                 missed.add(pos);
                 announceMissed(mc);
             }
@@ -488,10 +501,11 @@ public final class SeedSearch {
         BlockPos here = overworld(mc.player.blockPosition(), mc.level.dimension());
         for (BlockPos pos : missed) {
             String[] h = hits.get(pos);
-            finder.addPrediction(new Prediction(pos, "top", h[0], null, true, h[2], h[3]));
+            Prediction found = new Prediction(pos, "top", h[0], h[1], true, h[2], h[3]);
+            finder.addPrediction(found);
             finder.announce("Spliced small dripleaf top half from the seed at " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + ", "
                 + (int) Finder.flatDistance(pos, here) + " blocks away (" + targetVersion + " generation): "
-                + Guidance.text(pos.getX(), pos.getZ(), h[0], h[2], h[3]));
+                + found.guidance());
         }
         missed.clear();
         finder.markPredictionsAnnounced();
@@ -521,7 +535,7 @@ public final class SeedSearch {
         long both = hits.values().stream().filter(h -> h[1].equals("both")).count(), seconds = (System.currentTimeMillis() - startedAt) / 1000;
         if (done && saveError == null) {
             Finder.message("Seed search done in " + seconds + " s" + (complete ? "" : " (" + String.join("; ", gaps) + ")") + ": "
-                + hits.size() + " spliced top halves (" + both + " in both chunk orders), " + lush.size() + " lush cave tiles; saved for " + key
+                + hits.size() + " spliced top halves" + (orders == SearchRun.ORDERS ? " (" + both + " in both chunk orders)" : "") + ", " + lush.size() + " lush cave tiles; saved for " + key
                 + " (" + targetVersion + " generation)."
                 + (leftOut == null ? "" : leftOut) + (unchecked == 0 ? "" : " " + unchecked + " candidates were not checked because their chunks "
                 + "never loaded, so the predictions saved before in this area are kept."));

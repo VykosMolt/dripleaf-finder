@@ -1,6 +1,13 @@
 package dripleaffinder;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
 final class Guidance {
+    static final Map<String, String> WAYS = Map.of("N", "north", "E", "east", "S", "south", "W", "west",
+        "NE", "north-east", "NW", "north-west", "SE", "south-east", "SW", "south-west");
+
     static String cutter(String below) {
         if (below.equals("cave_air")) return "a mineshaft or trial chamber corridor";
         if (below.matches("air|amethyst_block|budding_amethyst|calcite|smooth_basalt|.*amethyst_bud|amethyst_cluster")) return "a geode";
@@ -16,6 +23,22 @@ final class Guidance {
 
     static boolean known(String chunk) {
         return chunk != null && chunk.matches("-?\\d+,-?\\d+");
+    }
+
+    /** Which way to walk in, from the directions in which the fast search saw it: "E,S,SE". */
+    static String ways(String below, String ways) {
+        return "cut by " + cutter(below) + "; there in " + ways.split(",").length + " of 8 directions: in unexplored land, walk in from the "
+            + sides(ways);
+    }
+
+    static String sides(String ways) {
+        List<String> names = Arrays.stream(ways.split(",")).map(WAYS::get).toList();
+        int last = names.size() - 1;
+        return last == 0 ? names.get(0) : String.join(", ", names.subList(0, last)) + " or " + names.get(last);
+    }
+
+    static boolean areWays(String note) {
+        return note != null && WAYS.keySet().containsAll(List.of(note.split(",")));
     }
 
     static String text(int x, int z, String below, String first, String then) {

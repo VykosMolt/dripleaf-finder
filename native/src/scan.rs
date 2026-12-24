@@ -17,7 +17,7 @@ pub struct World {
     pub terrain: Terrain,
     decoration: Decoration,
     shape: Normal,
-    seed: i64,
+    pub seed: i64,
     geode_index: i32,
 }
 

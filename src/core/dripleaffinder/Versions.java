@@ -16,7 +16,7 @@ final class Versions {
             "1.19.2 760 17", "1.19.3 761 17", "1.19.4 762 17", "1.20 763 17", "1.20.1 763 17", "1.20.2 764 17", "1.20.3 765 17",
             "1.20.4 765 17", "1.20.5 766 21", "1.20.6 766 21", "1.21 767 21", "1.21.1 767 21", "1.21.2 768 21", "1.21.3 768 21",
             "1.21.4 769 21", "1.21.5 770 21", "1.21.6 771 21", "1.21.7 772 21", "1.21.8 772 21", "1.21.9 773 21", "1.21.10 773 21",
-            "1.21.11 774 21", "26.1 775 25", "26.1.1 775 25", "26.1.2 775 25", "26.2 776 25"};
+            "1.21.11 774 21", "26.1 775 25", "26.1.1 775 25", "26.1.2 775 25", "26.2 776 25", "26.3 777 25"};
         for (String row : table) {
             String[] f = row.split(" ");
             RELEASES.put(f[0], new int[] {Integer.parseInt(f[1]), Integer.parseInt(f[2])});
@@ -25,8 +25,9 @@ final class Versions {
 
     static final Pattern VERSION = Pattern.compile("(?<![\\d.])(1\\.\\d+(?:\\.\\d+)?|2\\d\\.\\d+(?:\\.\\d+)?)(?![\\d.])");
 
+    /** Empty in the web page, which runs without the game. */
     static String client() {
-        return FabricLoader.getInstance().getModContainer("minecraft").orElseThrow().getMetadata().getVersion().getFriendlyString();
+        return FabricLoader.getInstance().getModContainer("minecraft").map(mc -> mc.getMetadata().getVersion().getFriendlyString()).orElse("");
     }
 
     static boolean known(String version) {

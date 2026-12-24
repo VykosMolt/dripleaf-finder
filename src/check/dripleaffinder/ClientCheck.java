@@ -104,6 +104,11 @@ public final class ClientCheck {
                 "top half, cut by a geode; real only if its own chunk generated before the chunk to its east (in unexplored land: walk in from the west)",
                 "top half, cut by a geode; the chunk order it needs is unknown", "top half, asc",
                 "top half, cut by a mineshaft or trial chamber corridor; real in any chunk order"));
+        expect("direction guidance", java.util.stream.Stream.of("1\t2\t3\ttop\tair\tE,S,SE\tyes\t3\t0,1\t0,0", "1\t2\t3\ttop\tcave_air\tNW\tyes\t3\t0,1\t0,0")
+                .map(line -> Prediction.parse(line).text()).toList(),
+            java.util.List.of("top half, cut by a geode; there in 3 of 8 directions: in unexplored land, walk in from the east, south or south-east",
+                "top half, cut by a mineshaft or trial chamber corridor; there in 1 of 8 directions: in unexplored land, walk in from the north-west"));
+        expect("fast search phase", SeedSearch.phase("generated 14 of 283 areas"), "generating 4%");
         expect("host names", java.util.List.of(DataKey.host("Java.HugoSMP.net:25565"), DataKey.host("hugosmp.net."),
                 DataKey.host(null), DataKey.host(".."), DataKey.host("[::1]:25565"), DataKey.of("[2001:DB8::1]:25565", null),
                 DataKey.of("[2001:db8::2]:25566", null), DataKey.of("2001:db8::3", null), DataKey.of("майн.рф", null),

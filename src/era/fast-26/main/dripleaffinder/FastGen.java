@@ -3,7 +3,9 @@ package dripleaffinder;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.ServerLevel;
@@ -18,6 +20,7 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.ticks.ProtoChunkTicks;
@@ -33,11 +36,17 @@ final class FastGen {
     private final WorldGenContext context;
     private final Map<Long, Holder> chunks = new HashMap<>();
     private final FastGen base;
-    int terrain, features;
+    /** Stands in for the blocks of chunks that only say which structures start there. */
+    private final LevelChunkSection[] none;
+    /** Which structures start in a chunk, for all areas. Nothing changes them: decorating works on copies. */
+    private final Map<Long, Map<Structure, StructureStart>> starts;
 
-    FastGen(ServerLevel level, StructureTemplateManager templates) {
+    FastGen(ServerLevel level, StructureTemplateManager templates, Map<Long, Map<Structure, StructureStart>> starts) {
         this.level = level;
+        this.starts = starts;
         base = null;
+        none = new LevelChunkSection[level.getSectionsCount()];
+        Arrays.fill(none, new LevelChunkSection(level.palettedContainerFactory()));
         context = new WorldGenContext(level, level.getChunkSource().getGenerator(), templates, level.getChunkSource().getLightEngine(),
             Runnable::run, pos -> {});
     }
@@ -47,16 +56,40 @@ final class FastGen {
         this.base = base;
         level = base.level;
         context = base.context;
+        none = null;
+        starts = null;
     }
 
-    /** The game's templates remember what was looked up and are not made for several threads, so every thread has its own. */
+    /** One copy for all threads. The game's templates remember lookups in a plain map, which only works for one thread. */
     static StructureTemplateManager templates(ServerLevel level) {
         MinecraftServer server = level.getServer();
         try {
             Field storage = MinecraftServer.class.getDeclaredField("storageSource");
             storage.setAccessible(true);
+            Field palettes = StructureTemplate.class.getDeclaredField("palettes"), cache = StructureTemplate.Palette.class.getDeclaredField("cache");
+            palettes.setAccessible(true);
+            cache.setAccessible(true);
             return new StructureTemplateManager(server.getResourceManager(), (LevelStorageSource.LevelStorageAccess) storage.get(server),
-                server.getFixerUpper(), level.registryAccess().lookupOrThrow(Registries.BLOCK));
+                server.getFixerUpper(), level.registryAccess().lookupOrThrow(Registries.BLOCK)) {
+                private final Map<Identifier, Optional<StructureTemplate>> shared = new ConcurrentHashMap<>();
+
+                @Override
+                public Optional<StructureTemplate> get(Identifier id) {
+                    return shared.computeIfAbsent(id, key -> {
+                        Optional<StructureTemplate> template = super.get(key);
+                        try {
+                            if (template.isPresent())
+                                for (Object palette : (List<?>) palettes.get(template.get())) cache.set(palette, new ConcurrentHashMap<>());
+                        } catch (IllegalAccessException e) { throw new IllegalStateException(e); }
+                        return template;
+                    });
+                }
+
+                @Override
+                public StructureTemplate getOrCreate(Identifier id) {
+                    return get(id).orElseGet(() -> super.getOrCreate(id));
+                }
+            };
         } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
 
@@ -64,11 +97,17 @@ final class FastGen {
     private void structures(Holder h) {
         var state = level.getChunkSource().getGeneratorState();
         int x = h.getPos().x(), z = h.getPos().z();
+        var known = starts.get(Searcher.key(x, z));
+        if (known != null) {
+            h.chunk.setAllStarts(known);
+            return;
+        }
         var here = state.possibleStructureSets().stream().map(s -> s.value().placement()).filter(p -> p.isStructureChunk(state, x, z)).toList();
         if (here.isEmpty()) return;
         if (here.stream().anyMatch(ConcentricRingsStructurePlacement.class::isInstance)) {
             synchronized (FastGen.class) { create(h, state); }
         } else create(h, state);
+        starts.put(Searcher.key(x, z), Map.copyOf(h.chunk.getAllStarts()));
     }
 
     private void create(Holder h, ChunkGeneratorStructureState state) {
@@ -77,12 +116,27 @@ final class FastGen {
     }
 
     private final class Holder extends GenerationChunkHolder {
-        final ProtoChunk chunk;
+        ProtoChunk chunk;
         ChunkStatus done = ChunkStatus.EMPTY;
 
         Holder(int x, int z) {
             super(new ChunkPos(x, z));
-            chunk = new ProtoChunk(getPos(), UpgradeData.EMPTY, level, level.palettedContainerFactory(), null);
+            chunk = chunk(none);
+        }
+
+        ProtoChunk chunk(LevelChunkSection[] sections) {
+            return new ProtoChunk(getPos(), UpgradeData.EMPTY, sections, new ProtoChunkTicks<>(), new ProtoChunkTicks<>(), level,
+                level.palettedContainerFactory(), null);
+        }
+
+        /** The same chunk without the noise that is only kept for its next step. */
+        void forgetNoise() {
+            ProtoChunk old = chunk;
+            chunk = chunk(old.getSections());
+            chunk.setPersistedStatus(old.getPersistedStatus());
+            for (var h : old.getHeightmaps()) chunk.setHeightmap(h.getKey(), h.getValue().getRawData());
+            chunk.setAllStarts(old.getAllStarts());
+            chunk.setAllReferences(old.getAllReferences());
         }
 
         /** Blocks and structures both change while decorating, so both are copied. Structures the way the game saves and loads them. */
@@ -90,9 +144,12 @@ final class FastGen {
             super(from.getPos());
             done = from.done;
             ProtoChunk old = from.chunk;
-            var sections = new LevelChunkSection[old.getSections().length];
-            for (int i = 0; i < sections.length; i++) sections[i] = old.getSections()[i].copy();
-            chunk = new ProtoChunk(getPos(), UpgradeData.EMPTY, sections, new ProtoChunkTicks<>(), new ProtoChunkTicks<>(), level, level.palettedContainerFactory(), null);
+            var sections = old.getSections();
+            if (!done.isBefore(TERRAIN)) {
+                sections = sections.clone();
+                for (int i = 0; i < sections.length; i++) sections[i] = sections[i].copy();
+            }
+            chunk = chunk(sections);
             chunk.setPersistedStatus(old.getPersistedStatus());
             for (var h : old.getHeightmaps()) chunk.setHeightmap(h.getKey(), h.getValue().getRawData().clone());
             var pieces = new StructurePieceSerializationContext(level.getServer().getResourceManager(), level.registryAccess(), context.structureManager());
@@ -108,7 +165,7 @@ final class FastGen {
     }
 
     private Holder holder(int x, int z) {
-        long key = Checker.key(x, z);
+        long key = Searcher.key(x, z);
         Holder h = chunks.get(key);
         if (h == null) {
             Holder from = base == null ? null : base.chunks.get(key);
@@ -131,16 +188,26 @@ final class FastGen {
             if (d < had.size() && !need.get(d).isAfter(had.get(d))) continue;
             for (int dx = -d; dx <= d; dx++) for (int dz = -d; dz <= d; dz++) if (Math.max(Math.abs(dx), Math.abs(dz)) == d) run(x + dx, z + dz, need.get(d));
         }
+        if (h.done == ChunkStatus.STRUCTURE_STARTS) {
+            var here = h.chunk.getAllStarts();
+            h.chunk = new ProtoChunk(h.getPos(), UpgradeData.EMPTY, level, level.palettedContainerFactory(), null);
+            h.chunk.setPersistedStatus(ChunkStatus.STRUCTURE_STARTS);
+            h.chunk.setAllStarts(here);
+        }
         if (status == ChunkStatus.STRUCTURE_STARTS) structures(h);
         else step.apply(context, StaticCache2D.<GenerationChunkHolder>create(x, z, need.size() - 1, this::holder), h.chunk).join();
         h.done = status;
-        if (status == TERRAIN) terrain++;
-        if (status == ChunkStatus.FEATURES) features++;
+        if (status == TERRAIN) h.forgetNoise();
     }
 
     /** Everything that decorating this chunk reads. */
     void prepare(int x, int z) {
         for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) run(x + dx, z + dz, TERRAIN);
+    }
+
+    boolean known(int x, int z) {
+        Holder h = chunks.get(Searcher.key(x, z));
+        return h != null && !h.done.isBefore(TERRAIN);
     }
 
     ProtoChunk terrain(int x, int z) {

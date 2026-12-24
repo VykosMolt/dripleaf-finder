@@ -36,11 +36,15 @@ try:
     with zipfile.ZipFile(addon) as jar:
         meta = json.loads(jar.read('fabric.mod.json'))
         client = meta['depends']['minecraft']
-        if client != '26.2' or meta['id'] != 'dripleaf-finder' or 'autism' not in meta['entrypoints']:
-            raise ValueError('expected the single 26.2 AUTISM addon')
+        if meta['id'] != 'dripleaf-finder' or 'autism' not in meta['entrypoints']:
+            raise ValueError('expected the AUTISM addon')
         targets = {client: pathlib.Path(addon)}
         for line in jar.read('searchers/versions.tsv').decode().splitlines():
-            version, name, wanted = line.split('\t')
+            version, name, wanted, *_ = line.split('\t')
+            if name == 'self':
+                if version != client:
+                    raise ValueError(f'{version}: the addon is for {client}')
+                continue
             if version in targets or not re.fullmatch(r'[A-Za-z0-9_.+\-]+\.jar', name):
                 raise ValueError(f'invalid or duplicate engine entry {version}')
             data = jar.read('searchers/' + name)
@@ -204,7 +208,7 @@ run() {
     1.18*) x=2589; z=665 ;;
     1.19*|1.20*) x=3584; z=-3422 ;;
     1.21.3) x=6300; z=5190 ;;
-    26.2) x=1500; z=-160; r=200 ;;
+    26.2|26.3) x=1500; z=-160; r=200 ;;
   esac
   attempt "$v" "$mod" "$x" "$z" "$r" "$d/first"
   status=$?

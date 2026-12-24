@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Seed search in the browser. Needs Java 25. Usage: dripleaf-web [port]
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "${JAVA:-java}" -Xmx256M -Ddripleaffinder.jar="$HERE/dripleaf-finder.jar" -cp "$HERE/dripleaf-finder.jar:$HERE/lib/*" dripleaffinder.Web "$@"

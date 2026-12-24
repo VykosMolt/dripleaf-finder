@@ -17,7 +17,7 @@ val overrides = eras.flatMap { era ->
 }.toSet()
 main.java.exclude { it.file.toPath().startsWith(repo.resolve("src/core").toPath()) && it.relativePath.pathString in overrides }
 if (searchOnly) {
-    main.java.include(listOf("Searcher", "SearchCompat", "SpawnCompat", "Splice", "WorldCompat").map { "dripleaffinder/$it.java" })
+    main.java.include(listOf("Searcher", "FastSearch", "FastGen", "SearchCompat", "SpawnCompat", "Splice", "WorldCompat").map { "dripleaffinder/$it.java" })
     main.resources.setSrcDirs(listOf(repo.resolve("src/search-resources")))
 } else {
     main.resources.setSrcDirs(listOf(repo.resolve("src/resources")) + eras.map { repo.resolve("src/era/$it/resources") })
@@ -28,8 +28,19 @@ if (searchOnly) {
     main.compileClasspath += stubs.output
 }
 if (flag("autism")) {
+    val webLibs = tasks.register<Sync>("webLibs") {
+        from(main.runtimeClasspath.filter { it.name.matches(Regex("(fabric-loader|sponge-mixin|asm|mixinextras|gson)-.*\\.jar")) })
+        into(layout.buildDirectory.dir("web-libs"))
+    }
+    tasks.named("build") { dependsOn(webLibs) }
     main.java.srcDir(repo.resolve("src/autism"))
-    dependencies.add("compileOnly", files(prop("autism_jar").replace("~", System.getProperty("user.home"))))
+    // Only the signatures of the client's API, to compile against. The client itself is not needed.
+    val api = sourceSets.create("autismStubs") {
+        java.setSrcDirs(listOf(repo.resolve("src/autism-stubs")))
+        resources.setSrcDirs(listOf<File>())
+        compileClasspath = main.compileClasspath
+    }
+    main.compileClasspath += api.output
 }
 sourceSets.create("check") {
     java.setSrcDirs(listOf(repo.resolve("src/check")) + eras.map { repo.resolve("src/era/$it/check") })

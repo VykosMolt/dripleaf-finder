@@ -9,6 +9,7 @@ mod rng;
 mod scan;
 
 use density::{Area, Terrain};
+use std::io::Write;
 use std::path::Path;
 
 /// `check <worldgen dir> <file>`: compares every line the Java probe wrote with this program's answer.
@@ -116,21 +117,29 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["check", dir, file] => check(dir, file),
-        ["scan", dir, seed, index, x, z, radius] => {
+        [what @ ("scan" | "lush"), dir, seed, index, x, z, radius, threads] => {
             let n = |s: &str| s.parse::<i32>().unwrap();
             let start = std::time::Instant::now();
             let w = scan::World::new(Path::new(dir), seed.parse().unwrap(), n(index));
-            let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-            let r = n(radius);
-            let (cuts, counts) = w.square([(n(x) - r) >> 4, (n(z) - r) >> 4], [(n(x) + r) >> 4, (n(z) + r) >> 4], threads);
-            for (chunk, cuts) in &cuts {
-                println!("{}\t{}\t{}", chunk[0], chunk[1], cuts.iter().map(|p| p.map(|v| v.to_string()).join(",")).collect::<Vec<_>>().join(" "));
+            let (r, threads) = (n(radius), n(threads) as usize);
+            let (min, max) = ([(n(x) - r) >> 4, (n(z) - r) >> 4], [(n(x) + r) >> 4, (n(z) + r) >> 4]);
+            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            if what == "lush" {
+                for t in lush::floors(&w.terrain, w.seed, min, max, threads) {
+                    writeln!(out, "{}\t{}\t{}\t{}", t[0], t[1], t[2], t[3]).unwrap();
+                }
+            } else {
+                let (cuts, counts) = w.square(min, max, threads);
+                for (chunk, cuts) in &cuts {
+                    let cells: Vec<_> = cuts.iter().map(|p| p.map(|v| v.to_string()).join(",")).collect();
+                    writeln!(out, "{}\t{}\t{}", chunk[0], chunk[1], cells.join(" ")).unwrap();
+                }
+                eprintln!("{counts:?}, {} chunks left", cuts.len());
             }
-            let time = start.elapsed().as_secs_f64();
-            eprintln!("{counts:?}\n{} chunks left\n{:.2} s, {:.0} chunks a second", cuts.len(), time, counts.chunks as f64 / time);
+            eprintln!("{:.2} s", start.elapsed().as_secs_f64());
         }
         _ => {
-            eprintln!("usage: dripleaf-native check <worldgen dir> <probe file>");
+            eprintln!("usage: dripleaf-native check <worldgen dir> <probe file>\n       dripleaf-native scan|lush <worldgen dir> <seed> <geode index> <x> <z> <radius> <threads>");
             std::process::exit(2);
         }
     }

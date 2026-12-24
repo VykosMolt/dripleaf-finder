@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dripleaf Finder</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill='%23e8b25c' d='M2 3h12v4H2z'/><path fill='%23c83232' d='M7 8h2v2H7z'/></svg>">
+<style>
+:root {
+  --bg: #090909; --card: #0d0d10; --border: #1c1c22; --line: #2b2b35;
+  --text: #d8dae0; --muted: #8b90a0; --accent: #e8b25c; --red: #e0503f;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; border-radius: 2px; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 13.5px/1.45 system-ui, sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+#map { position: fixed; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#map.dragging { cursor: grabbing; }
+#panel {
+  position: fixed; top: 14px; left: 14px; width: 310px; max-height: calc(100% - 28px); overflow: auto;
+  padding: 14px; display: flex; flex-direction: column; gap: 12px; background: var(--card); border: 1px solid var(--border);
+  scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+}
+h1 { margin: 0; font-size: 15px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); min-width: 0; }
+input, select { width: 100%; padding: 7px 9px; background: var(--bg); border: 1px solid var(--line); color: var(--text); font: 12.5px var(--mono); }
+:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#go { padding: 9px; border: 1px solid var(--accent); background: var(--accent); color: #14100a; font-weight: 700; cursor: pointer; }
+#go.stop { background: none; color: var(--text); border-color: var(--red); }
+#status { color: var(--muted); font-size: 12.5px; min-height: 1.45em; overflow-wrap: anywhere; }
+#status.bad { color: var(--red); }
+#bar { height: 3px; background: var(--border); }
+#bar i { display: block; height: 100%; width: 0; background: var(--accent); }
+#hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#hits li { border: 1px solid var(--border); display: grid; grid-template-columns: 1fr auto; }
+#hits li.on { border-color: var(--accent); }
+#hits button { background: none; border: 0; cursor: pointer; text-align: left; padding: 8px 9px; }
+#hits .copy { color: var(--muted); font-size: 12px; }
+#hits .copy:hover { color: var(--text); }
+#hits b { font: 600 13px var(--mono); }
+#hits em { font-style: normal; color: var(--accent); font-size: 12px; margin-left: 8px; }
+#hits small { display: block; color: var(--muted); font-size: 12px; }
+#pos { position: fixed; right: 14px; bottom: 12px; font: 12px var(--mono); color: var(--muted); background: var(--card); border: 1px solid var(--border); padding: 4px 8px; }
+#pos:empty, #hint[hidden] { display: none; }
+#hint { margin: 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 640px) { #panel { width: auto; right: 14px; max-height: 55%; } }
+</style>
+</head>
+<body>
+<canvas id="map" aria-label="Map of the search"></canvas>
+<form id="panel">
+  <h1>Dripleaf Finder</h1>
+  <label>Seed<input id="seed" required spellcheck="false" autocomplete="off"></label>
+  <div class="row">
+    <label>World version<select id="version"></select></label>
+    <label>Radius<input id="radius" type="number" min="64" value="2000" required></label>
+  </div>
+  <div class="row">
+    <label>X<input id="x" type="number" value="0" required></label>
+    <label>Z<input id="z" type="number" value="0" required></label>
+  </div>
+  <button id="go">Search</button>
+  <div id="bar"><i></i></div>
+  <div id="status" role="status"></div>
+  <p id="hint" hidden>It depends on the side you walk in from, and only works in land nobody has loaded yet. The number says from how many of 8 sides it is there. In my tests a 3 was real 19 of 21 times, a 2 10 of 16 times and a 1 4 of 12 times.</p>
+  <ul id="hits"></ul>
+</form>
+<div id="pos"></div>
+<script>
+const $ = id => document.getElementById(id), map = $("map"), ctx = map.getContext("2d");
+const SIDES = {N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0], NE: [1, -1], NW: [-1, -1], SE: [1, 1], SW: [-1, 1]};
+const FIELDS = ["seed", "version", "radius", "x", "z"];
+let view = {x: 0, z: 0, scale: 0.1}, state = null, chosen = null, shown = "", most = {};
+
+const toScreen = (x, z) => [(x - view.x) * view.scale + map.clientWidth / 2, (z - view.z) * view.scale + map.clientHeight / 2];
+const toWorld = (x, y) => [(x - map.clientWidth / 2) / view.scale + view.x, (y - map.clientHeight / 2) / view.scale + view.z];
+
+function fit(x, z, radius) {
+  const left = innerWidth > 640 ? 330 : 0;
+  view.scale = Math.min(map.clientWidth - left, map.clientHeight) / (radius * 2.2);
+  view.x = x - left / 2 / view.scale;
+  view.z = z;
+}
+
+function draw() {
+  const w = map.clientWidth, h = map.clientHeight, dpr = devicePixelRatio || 1;
+  if (map.width !== Math.round(w * dpr) || map.height !== Math.round(h * dpr)) { map.width = Math.round(w * dpr); map.height = Math.round(h * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#090909";
+  ctx.fillRect(0, 0, w, h);
+  const step = [128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768].find(s => s * view.scale >= 70) || 65536;
+  const [x0, z0] = toWorld(0, 0), [x1, z1] = toWorld(w, h);
+  ctx.font = "11px ui-monospace, monospace";
+  ctx.lineWidth = 1;
+  for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) line(x, true);
+  for (let z = Math.ceil(z0 / step) * step; z <= z1; z += step) line(z, false);
+  if (!state) return;
+  const top = Math.max(1, ...state.lush.map(t => t[3])), size = 128 * view.scale;
+  for (const [x, , z, floor] of state.lush) {
+    const [sx, sy] = toScreen(Math.floor(x / 128) * 128, Math.floor(z / 128) * 128);
+    ctx.fillStyle = `rgba(232, 178, 92, ${0.08 + 0.42 * Math.sqrt(floor / top)})`;
+    ctx.fillRect(sx, sy, Math.max(1, size - 0.5), Math.max(1, size - 0.5));
+  }
+  const r = state.request, [ax, ay] = toScreen(r.x - r.radius, r.z - r.radius);
+  ctx.strokeStyle = "#5a5e6b";
+  ctx.strokeRect(ax, ay, r.radius * 2 * view.scale, r.radius * 2 * view.scale);
+  for (const hit of sorted()) marker(hit);
+}
+
+function line(at, vertical) {
+  const [sx, sy] = toScreen(at, at);
+  ctx.strokeStyle = at === 0 ? "#34343f" : "#17171c";
+  ctx.beginPath();
+  if (vertical) { ctx.moveTo(sx, 0); ctx.lineTo(sx, map.clientHeight); } else { ctx.moveTo(0, sy); ctx.lineTo(map.clientWidth, sy); }
+  ctx.stroke();
+  ctx.fillStyle = "#6b7080";
+  if (vertical) ctx.fillText(at, sx + 4, map.clientHeight - 6); else ctx.fillText(at, map.clientWidth - 58, sy - 4);
+}
+
+/** The number says from how many directions it is there, the arrows from which ones. */
+function marker(hit) {
+  const [x, y] = toScreen(hit.x, hit.z), on = chosen === key(hit);
+  ctx.strokeStyle = ctx.fillStyle = "#e0503f";
+  ctx.lineWidth = 2;
+  for (const way of hit.ways) {
+    const [dx, dz] = SIDES[way], n = Math.hypot(dx, dz), ux = dx / n, uz = dz / n;
+    ctx.beginPath();
+    ctx.moveTo(x + ux * 28, y + uz * 28);
+    ctx.lineTo(x + ux * 15, y + uz * 15);
+    ctx.lineTo(x + ux * 20 - uz * 4, y + uz * 20 + ux * 4);
+    ctx.moveTo(x + ux * 15, y + uz * 15);
+    ctx.lineTo(x + ux * 20 + uz * 4, y + uz * 20 - ux * 4);
+    ctx.stroke();
+  }
+  ctx.fillRect(x - 9, y - 9, 18, 18);
+  if (on) { ctx.strokeStyle = "#fff"; ctx.strokeRect(x - 11, y - 11, 22, 22); }
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 12px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(hit.ways.length || "?", x, y + 0.5);
+  ctx.textAlign = "start";
+  ctx.textBaseline = "alphabetic";
+}
+
+const key = hit => `${hit.x} ${hit.y} ${hit.z}`;
+const away = hit => Math.round(Math.hypot(hit.x - state.request.x, hit.z - state.request.z));
+const sorted = () => [...state.hits].sort((a, b) => b.ways.length - a.ways.length || away(a) - away(b));
+
+function el(tag, text, className) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (className) e.className = className;
+  return e;
+}
+
+function list() {
+  $("hits").replaceChildren(...sorted().map(hit => {
+    const li = el("li", "", chosen === key(hit) ? "on" : ""), show = el("button"), copy = el("button", "copy", "copy");
+    show.type = copy.type = "button";
+    show.append(el("b", key(hit)), el("em", hit.ways.length ? `${hit.ways.length} of 8` : ""), el("small", `${away(hit)} blocks away, ${hit.text}`));
+    show.onclick = () => { choose(hit); view.scale = Math.max(view.scale, 0.5); view.x = hit.x; view.z = hit.z; draw(); };
+    copy.onclick = async () => { await navigator.clipboard.writeText(key(hit)); copy.textContent = "copied"; setTimeout(() => copy.textContent = "copy", 1200); };
+    li.append(show, copy);
+    return li;
+  }));
+}
+
+function choose(hit) { chosen = key(hit); list(); draw(); }
+
+function say(text, bad) { $("status").textContent = text; $("status").className = bad ? "bad" : ""; }
+
+function render() {
+  const running = !!state?.running;
+  $("go").textContent = running ? "Stop" : "Search";
+  $("go").classList.toggle("stop", running);
+  for (const f of FIELDS) $(f).disabled = running;
+  if (!state) return;
+  const time = `${Math.floor(state.seconds / 60)}:${String(state.seconds % 60).padStart(2, "0")}`, n = state.hits.length;
+  const found = n === 1 ? "1 find" : `${n} finds`, percent = /(\d+)%/.exec(state.phase);
+  $("bar").firstElementChild.style.width = running ? (percent ? percent[1] : 0) + "%" : "0";
+  if (state.error) say(state.error, true);
+  else if (running) say(`${state.phase}, ${time}${n ? ", " + found : ""}`);
+  else say(`${state.stopped ? "Stopped" : "Done"} after ${time}: ${n ? found : "no finds"}. ${n ? "" : "Try a bigger radius."}`);
+  $("hint").hidden = !state.hits.some(h => h.ways.length);
+  list();
+  draw();
+}
+
+async function poll() {
+  try {
+    const text = await (await fetch("/state")).text();
+    if (text !== shown) { shown = text; state = JSON.parse(text); render(); }
+  } catch { say("The finder is not running anymore.", true); }
+  setTimeout(poll, state?.running ? 500 : 2000);
+}
+
+const post = (path, body) => fetch(path, {method: "POST", headers: {"X-Dripleaf": "1"}, body: JSON.stringify(body)});
+
+$("panel").onsubmit = async e => {
+  e.preventDefault();
+  if (state?.running) { await post("/stop"); return; }
+  const r = {seed: $("seed").value, version: $("version").value, x: +$("x").value, z: +$("z").value, radius: +$("radius").value};
+  const answer = await post("/search", r);
+  if (!answer.ok) { say(await answer.text(), true); return; }
+  localStorage.setItem("last", JSON.stringify(r));
+  chosen = null;
+  fit(r.x, r.z, r.radius);
+};
+$("version").onchange = () => { $("radius").max = most[$("version").value]; };
+
+let drag = null;
+map.onpointerdown = e => { map.setPointerCapture(e.pointerId); drag = {x: e.clientX, y: e.clientY, moved: false}; };
+map.onpointermove = e => {
+  const [x, z] = toWorld(e.clientX, e.clientY);
+  $("pos").textContent = `${Math.floor(x)} ${Math.floor(z)}`;
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  view.x -= dx / view.scale;
+  view.z -= dy / view.scale;
+  drag = {x: e.clientX, y: e.clientY, moved: true};
+  map.classList.add("dragging");
+  draw();
+};
+map.onpointerup = e => {
+  if (drag && !drag.moved && state) {
+    const near = state.hits.map(h => { const [x, y] = toScreen(h.x, h.z); return [Math.hypot(x - e.clientX, y - e.clientY), h]; }).sort((a, b) => a[0] - b[0])[0];
+    if (near && near[0] < 24) choose(near[1]);
+  }
+  drag = null;
+  map.classList.remove("dragging");
+};
+map.addEventListener("wheel", e => {
+  e.preventDefault();
+  const [x, z] = toWorld(e.clientX, e.clientY);
+  view.scale = Math.min(8, Math.max(0.002, view.scale * Math.exp(-e.deltaY * 0.0015)));
+  view.x = x - (e.clientX - map.clientWidth / 2) / view.scale;
+  view.z = z - (e.clientY - map.clientHeight / 2) / view.scale;
+  draw();
+}, {passive: false});
+addEventListener("resize", draw);
+
+(async () => {
+  most = await (await fetch("/versions")).json();
+  $("version").replaceChildren(...Object.keys(most).map(v => el("option", v)));
+  state = await (await fetch("/state")).json();
+  const last = state?.request || JSON.parse(localStorage.getItem("last") || "null");
+  if (last) for (const f of FIELDS) $(f).value = last[f];
+  $("version").onchange();
+  fit(+$("x").value, +$("z").value, +$("radius").value);
+  draw();
+  poll();
+})();
+</script>
+</body>
+</html>

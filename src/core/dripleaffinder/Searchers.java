@@ -30,6 +30,9 @@ final class Searchers {
     static final Pattern LOADER_JARS = Pattern.compile(
         "(fabric-loader|sponge-mixin|asm|asm-analysis|asm-commons|asm-tree|asm-util|mixinextras-fabric|mixinextras-common)-.*\\.jar");
 
+    /** In versions.tsv: the jar around it searches this version itself. */
+    static final String SELF = "self";
+
     record Launch(Path gameJar, List<Path> mods, List<String> classpath, List<Path> libraries) {
     }
 
@@ -72,6 +75,7 @@ final class Searchers {
             for (String line : resource("searchers/versions.tsv")) versions.add(line.split("\t")[0]);
         } catch (IOException e) {
         }
+        versions.remove("");
         List<String> order = List.copyOf(Versions.RELEASES.keySet());
         return versions.stream().sorted(Comparator.comparingInt(order::indexOf).reversed()).toList();
     }
@@ -82,16 +86,43 @@ final class Searchers {
         return "this build searches " + (v.size() == 1 ? last : String.join(", ", v.subList(0, v.size() - 1)) + " and " + last) + " worlds";
     }
 
+    /** Whether the search for this version can use the native scan. */
+    static boolean fast(String target) {
+        if (target.equals(Versions.client())) return FastSearch.AVAILABLE;
+        try {
+            return resource("searchers/versions.tsv").stream().map(line -> line.split("\t")).anyMatch(f -> f[0].equals(target) && f.length > 3);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** The native scan, or null where this build has none for the system. */
+    static Path nativeScan(Path cache) throws IOException {
+        String system = System.getProperty("os.name") + " " + System.getProperty("os.arch");
+        if (!system.equals("Linux amd64")) return null;
+        try (InputStream in = Searchers.class.getClassLoader().getResourceAsStream("native/dripleaf-native-linux-x86_64")) {
+            if (in == null) return null;
+            Files.createDirectories(cache);
+            Path part = Files.createTempFile(cache, "dripleaf-native", ".part");
+            Files.copy(in, part, StandardCopyOption.REPLACE_EXISTING);
+            Path out = cache.resolve("dripleaf-native-" + sha1(part));
+            if (!part.toFile().setExecutable(true)) return null;
+            Files.move(part, out, StandardCopyOption.REPLACE_EXISTING);
+            return out;
+        }
+    }
+
     static Path bundled(Path dir, String target) throws IOException {
         String jar = null, sha = null;
         for (String line : resource("searchers/versions.tsv")) {
             String[] f = line.split("\t");
-            if (f.length == 3 && f[0].equals(target)) {
+            if (f.length >= 3 && f[0].equals(target)) {
                 jar = f[1];
                 sha = f[2];
             }
         }
         if (jar == null) throw new IOException("this build carries no search for " + target);
+        if (jar.equals(SELF)) return Path.of(System.getProperty("dripleaffinder.jar"));
         Path out = dir.resolve(jar);
         if (!Files.exists(out) || !sha1(out).equals(sha)) {
             Files.createDirectories(dir);

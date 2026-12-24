@@ -2,8 +2,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EXPECTED="$HERE/engines.tsv"
-DIST=${1:-$(ls "$HERE"/../dist/dripleaf-finder-[0-9]*+mc26.2.jar 2>/dev/null)}
-[ -f "$DIST" ] || { echo "usage: engines.sh [dist jar]  (no single dist/dripleaf-finder-*+mc26.2.jar)"; exit 2; }
+DIST=${1:-$(ls "$HERE"/../dist/dripleaf-finder-[0-9]*+mc*.jar 2>/dev/null)}
+[ -f "$DIST" ] || { echo "usage: engines.sh [dist jar]  (no single dist/dripleaf-finder-*+mc*.jar)"; exit 2; }
 DIST=$(realpath "$DIST")
 SEED=6608149111735331168
 JAVA=${JAVA:-~/.local/share/PrismLauncher/java/java-runtime-epsilon/bin/java}
@@ -67,10 +67,11 @@ run() {
 }
 
 declare -A AREA=([1.21.11]="5988 5144 200" [1.21.3]="6300 5190 200" [26.2]="1500 -160 250")
-declare -A MOD=([26.2]="$DIST")
+declare -A MOD=()
 fail=0
-while IFS=$'\t' read -r v jar want; do
+while IFS=$'\t' read -r v jar want _; do
   [ -n "${jar:-}" ] || continue
+  [ "$jar" = self ] && { MOD[$v]=$DIST; continue; }
   unzip -p "$DIST" "searchers/$jar" > "$W/$jar"
   got=$(sha1 "$W/$jar")
   [ "$got" = "$want" ] || { echo "$v: $jar SHA-1 $got, versions.tsv says $want"; fail=1; }
