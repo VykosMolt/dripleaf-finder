@@ -1,6 +1,6 @@
 # Dripleaf Finder
 
-This branch is for Minecraft 26.3. For 26.2 use the [`26.2`](../../tree/26.2) branch.
+This branch is for Minecraft 26.2. For 26.3 use the [`26.3`](../../tree/26.3) branch.
 
 Finds spliced small dripleaf, which is an upper half without its lower half. There are two ways to use it:
 
@@ -32,7 +32,7 @@ Older versions still use the slow way, and so does everything that isn't 64-bit 
 
 ## Addon
 
-Put `dripleaf-finder-1.4.0+mc26.3.jar` from `dist/` into your mods folder, next to AUTISM Client and Fabric API. The settings are in the client's menu, or use the command:
+Put `dripleaf-finder-1.4.0+mc26.2.jar` from `dist/` into your mods folder, next to AUTISM Client and Fabric API. The settings are in the client's menu, or use the command:
 
 - `dripleaf on` / `off`: the finder in loaded chunks
 - `dripleaf seed <seed>`: set the world seed. SeedcrackerX can set it too, if you have it.

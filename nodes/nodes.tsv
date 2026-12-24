@@ -30,5 +30,5 @@
 26.1	25	-	unobf	chunk-1.21.11	search_only=true
 26.1.1	25	-	unobf	chunk-1.21.11	search_only=true
 26.1.2	25	-	unobf	chunk-1.21.11	search_only=true
-26.2	25	-	unobf	chunk-1.21.11,fast-26	search_only=true
-26.3	25	0.165.0+26.3	unobf	search-26.3,compat-26.2,render-26.2,lines-26.3,ui-26.2,smoke-26.2,chunk-1.21.11,fast-26	autism=true,mod_version=1.4.0
+26.2	25	0.161.0+26.2	unobf	compat-26.2,render-26.2,lines-26.2,ui-26.2,smoke-26.2,chunk-1.21.11,fast-26	autism=true,mod_version=1.4.0
+26.3	25	-	unobf	search-26.3,chunk-1.21.11,fast-26	search_only=true
